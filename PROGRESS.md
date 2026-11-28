@@ -1,5 +1,5 @@
 # Progress
-Current phase: 3
+Current phase: 4
 
 ## Phase 0
 - [x] P0-R1 Quarkus skeleton + health endpoint
@@ -46,7 +46,7 @@ STT provider: Gemini Transcribe Live (`gemini-3.5-transcribe-live`), chosen by o
 - [x] P3-R7 Session cleanup on disconnect: 12 connect/disconnect cycles (idle, listening, mid-reply) leave no session or thread; checked with a JSON thread dump because `Thread.getAllStackTraces()` skips virtual threads. Mutation check: removing `session.close()` makes it fail
 - [x] P3-R8 Integration test: es/en fixture WAVs through `/ws/voice` with fakes -> spoken reply (`VoiceTurnIntegrationTest`)
 
-Pre-acceptance runs (2026-11-22, real Gemini STT + LLM + TTS): WAV over `/ws/voice` from Java gave transcript final 0,46 s after stop and first audio 2,66 s after stop. Headless Chrome with a fake microphone pressing the real mic button heard "Hola, Wednesday, ¿qué hora es?" and replied aloud with first audio 2,01 s after release; the tally went listening -> thinking -> speaking -> idle. Above the 1,2 s target (Phase 7). Stage breakdown: `docs/notes/latency-breakdown-2026-11-22.md`. TTS is the biggest steady-state stage and STT variance drives the tail. The free TTS quota is 10 requests/day and ran out during measurement. Awaiting owner acceptance: speak into the browser.
+Pre-acceptance runs (2026-11-22, real Gemini STT + LLM + TTS): WAV over `/ws/voice` from Java gave transcript final 0,46 s after stop and first audio 2,66 s after stop. Headless Chrome with a fake microphone pressing the real mic button heard "Hola, Wednesday, ¿qué hora es?" and replied aloud with first audio 2,01 s after release; the tally went listening -> thinking -> speaking -> idle. Above the 1,2 s target (Phase 7). Stage breakdown: `docs/notes/latency-breakdown-2026-11-22.md`. TTS is the biggest steady-state stage and STT variance drives the tail. The free TTS quota is 10 requests/day and ran out during measurement. Owner accepted 2026-11-28 after speaking into the browser (text ~1,3 s, voice ~3 s).
 
 ## Parked for later (owner asked 2026-11-22 to revisit these)
 - **TTS free quota:** `gemini-3.8-flash-lite-tts` allows 10 requests/day and 3/min, too little for daily use. Needs a provider or plan decision from the owner; check whether `gemini-3.8-flash-tts` has a separate quota.
@@ -58,7 +58,14 @@ Pre-acceptance runs (2026-11-22, real Gemini STT + LLM + TTS): WAV over `/ws/voi
 - **Re-measure** p50/p95 over 20+ turns once the quota allows (`docs/notes/latency-breakdown-2026-11-22.md`).
 
 ## Phase 4
-Not started. Background note for P4-R1 defaults: `docs/notes/turn-taking-timing.md`.
+Design: server-side energy VAD behind our own class, hands-free by default with push-to-talk kept (owner's choice, ADR 0005). Background: `docs/notes/turn-taking-timing.md`.
+- [x] P4-R1 End-of-utterance detection: `VoiceActivityDetector` (−45 dBFS, 60 ms onset, 600 ms silence, 300 ms pre-roll, 6 dB hysteresis, all `wednesday.vad.*`). The final transcript closes the turn. Browser has a "Manos libres" switch, which is the default. Surprise: `SPEECH_END` must be stamped at the last voiced frame, or the latency hides the 600 ms wait. A mutation check confirms the test catches it. Hands-free stays half-duplex in the browser while Wednesday plays (no self-trigger) until P4-R2
+- [ ] P4-R2 VAD while SPEAKING -> INTERRUPTED
+- [ ] P4-R3 On interruption stop TTS, audio and model call within 300 ms
+- [ ] P4-R4 Interrupted turn stored as cut off, with only the spoken text
+- [ ] P4-R5 Ignore very short noises (configurable minimum)
+- [ ] P4-R6 Merge an utterance that follows right after the previous one
+- [ ] P4-R7 Tests: interruption at start/middle/end, double interruption, during THINKING
 
 ## Phase 5
 Not started. Owner preference (2026-11-22): tool use must sound natural. Announce what is being done, give a progress update on long tools, summarize results the spoken way, and use layered fallbacks. This extends P5-R5 ("one filler phrase"); agree the change when the phase starts. Design notes in `docs/notes/viabilidad-agentic-tooling-y-rag.md` section 6.

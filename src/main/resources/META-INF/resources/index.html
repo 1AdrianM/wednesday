@@ -316,7 +316,8 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 }
 .composer:focus-within { border-color: var(--owner); }
 
-/* Push-to-talk: hold to speak. While held it takes the owner's colour, like their caption. */
+/* The microphone. Hands-free: click to open, it stays in the owner's colour while open.
+   Push-to-talk: hold to speak, same colour while held. */
 .mic {
   position: relative;
   display: inline-flex;
@@ -384,7 +385,13 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
 .send:hover { filter: brightness(1.06); }
 .send:active { filter: brightness(0.94); }
 .send:disabled { background: var(--ground-raised); color: var(--text-faint); box-shadow: inset 0 0 0 1px var(--line-strong); cursor: not-allowed; filter: none; }
-.hint { max-width: calc(var(--gutter) + 72ch); margin: 8px auto 0; color: var(--text-faint); font-size: 13px; text-align: right; }
+.hint { display: flex; align-items: center; justify-content: space-between; gap: 16px; max-width: calc(var(--gutter) + 72ch); margin: 8px auto 0; color: var(--text-faint); font-size: 13px; text-align: right; }
+.mic-mode { display: inline-flex; align-items: center; gap: 8px; padding: 2px 0; border: 0; background: none; color: var(--text-dim); font: inherit; cursor: pointer; white-space: nowrap; }
+.mic-mode .switch { position: relative; width: 26px; height: 14px; border: 1px solid var(--line-strong); border-radius: 8px; transition: background-color 120ms ease, border-color 120ms ease; }
+.mic-mode .switch::after { content: ""; position: absolute; top: 2px; left: 2px; width: 8px; height: 8px; border-radius: 50%; background: var(--text-faint); transition: transform 120ms ease, background-color 120ms ease; }
+.mic-mode[aria-pressed="true"] .switch { border-color: var(--owner); background: #17222d; }
+.mic-mode[aria-pressed="true"] .switch::after { transform: translateX(12px); background: var(--owner); }
+.mic-mode:hover { color: var(--text); }
 .hint kbd { font-family: var(--mono); font-size: 12px; padding: 1px 5px; border: 1px solid var(--line-strong); border-radius: 4px; color: var(--text-dim); }
 
 /* ---------- Latency rail ---------- */
@@ -466,7 +473,8 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
   .line { grid-template-columns: 1fr; row-gap: 4px; }
   .gutter { flex-direction: row; gap: 10px; text-align: left; align-items: baseline; }
   .timecode .sub { display: inline; margin-left: 8px; }
-  .hint { display: none; }
+  .hint { justify-content: flex-start; }
+  .hint .keys { display: none; }
 }
 
 @media (prefers-reduced-motion: reduce) {
@@ -508,7 +516,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
       <div class="transcript" id="transcript">
         <div class="empty" id="empty">
           <h2><span>Wednesday está en antena.</span></h2>
-          <p>Mantén pulsado el micrófono mientras hablas, o escribe una pregunta. Wednesday responde en voz alta, la respuesta aparece como un subtítulo en directo y, a la izquierda, ves cuánto tardó en sonar.</p>
+          <p>Abre el micrófono y habla con naturalidad, o escribe una pregunta. Wednesday responde en voz alta, la respuesta aparece como un subtítulo en directo y, a la izquierda, ves cuánto tardó en sonar.</p>
           <div class="suggestions">
             <button class="suggestion" type="button" disabled>Explícame qué es un agujero negro en dos frases</button>
             <button class="suggestion" type="button" disabled>Dame una idea rápida para cenar hoy</button>
@@ -523,7 +531,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
           <svg class="icon" aria-hidden="true"><use href="#i-down"/></svg>Ir al final
         </button>
         <form class="composer" id="composer">
-          <button class="mic" id="mic" type="button" aria-pressed="false" aria-label="Mantén pulsado para hablar" title="Mantén pulsado para hablar" disabled>
+          <button class="mic" id="mic" type="button" aria-pressed="false" aria-label="Abrir micrófono" title="Abrir micrófono" disabled>
             <svg class="icon" aria-hidden="true"><use href="#i-mic"/></svg>
           </button>
           <label class="visually-hidden" for="input">Mensaje para Wednesday</label>
@@ -532,7 +540,12 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
             Enviar <svg class="icon" aria-hidden="true"><use href="#i-send"/></svg>
           </button>
         </form>
-        <p class="hint">Mantén el micro (o <kbd>Espacio</kbd> sobre él) para hablar · <kbd>Intro</kbd> envía · <kbd>Mayús</kbd>+<kbd>Intro</kbd> salto de línea</p>
+        <p class="hint">
+          <button class="mic-mode" id="mic-mode" type="button" aria-pressed="true" title="Con manos libres, Wednesday detecta cuándo empiezas y terminas de hablar">
+            <span class="switch" aria-hidden="true"></span>Manos libres
+          </button>
+          <span class="keys" id="keys"></span>
+        </p>
       </div>
     </section>
 
@@ -574,7 +587,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
     main: $("main"), meta: $("meta"), tally: $("tally"), tallyLabel: $("tally-label"),
     toggleRail: $("toggle-rail"), reset: $("reset"), transcript: $("transcript"),
     empty: $("empty"), lines: $("lines"), jump: $("jump"), composer: $("composer"),
-    input: $("input"), send: $("send"), mic: $("mic"), railClose: $("rail-close"), target: $("target"),
+    input: $("input"), send: $("send"), mic: $("mic"), micMode: $("mic-mode"), keys: $("keys"), railClose: $("rail-close"), target: $("target"),
     p50: $("p50"), p95: $("p95"), rows: $("turn-rows"), railEmpty: $("rail-empty"), axis: $("axis"),
   };
 
@@ -629,7 +642,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
     const canAsk = state.connected && !busy();
     els.input.disabled = !state.connected;
     els.send.disabled = !canAsk || els.input.value.trim() === "";
-    els.mic.disabled = !(canAsk || mic.recording);
+    els.mic.disabled = mic.handsFree() ? !state.connected && !mic.open : !(canAsk || mic.recording);
     els.reset.disabled = !state.connected;
     document.querySelectorAll(".suggestion").forEach((b) => (b.disabled = !canAsk));
   }
@@ -899,8 +912,12 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
     }
     registerProcessor("frames", Frames);`;
 
+  const MODE_KEY = "wednesday.micMode";
   const mic = {
-    recording: false,
+    recording: false, // frames are flowing to the server
+    open: false,      // hands-free: the microphone is open
+    mode: (() => { try { return localStorage.getItem(MODE_KEY) || "handsfree"; } catch (_) { return "handsfree"; } })(),
+    handsFree() { return this.mode === "handsfree"; },
     ready: null,   // Promise for the capture graph
     async setup() {
       if (!this.ready) {
@@ -916,7 +933,11 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
             processorOptions: { rate: state.input.sampleRate, samples: state.input.sampleRate * state.input.frameMs / 1000 },
           });
           node.port.onmessage = (e) => {
-            if (this.recording && state.ws && state.ws.readyState === WebSocket.OPEN) state.ws.send(e.data);
+            if (!this.recording || !state.ws || state.ws.readyState !== WebSocket.OPEN) return;
+            // Hands-free stays half-duplex while Wednesday's voice plays, so she cannot trigger
+            // herself through the speakers. Talking over her (barge-in) is P4-R2.
+            if (this.open && (player.playing() || busy())) return;
+            state.ws.send(e.data);
           };
           const sink = ctx.createGain();
           sink.gain.value = 0; // keep the graph pulling without hearing yourself
@@ -926,8 +947,53 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
       }
       return this.ready;
     },
+    /** Hands-free: one click opens the microphone, another closes it. The server's VAD finds the turns. */
+    async toggleOpen() {
+      if (this.open) { this.close(); return; }
+      if (!state.connected) return;
+      this.open = true;
+      this.recording = true;
+      this.render();
+      try {
+        await this.setup();
+      } catch (err) {
+        this.close();
+        this.denied(err);
+      }
+    },
+    close() {
+      if (!this.open) return;
+      this.open = false;
+      this.recording = false;
+      this.render();
+    },
+    denied(err) {
+      alertLine(err && err.name === "NotAllowedError"
+        ? "No tengo permiso para usar el micrófono. Actívalo en el navegador y vuelve a intentarlo."
+        : "No puedo abrir el micrófono en este navegador.");
+    },
+    setMode(mode) {
+      this.stop();
+      this.close();
+      this.mode = mode;
+      try { localStorage.setItem(MODE_KEY, mode); } catch (_) { /* storage unavailable */ }
+      this.render();
+    },
+    render() {
+      const hf = this.handsFree();
+      els.micMode.setAttribute("aria-pressed", String(hf));
+      els.mic.setAttribute("aria-pressed", String(hf ? this.open : this.recording));
+      const label = hf ? (this.open ? "Cerrar micrófono" : "Abrir micrófono") : "Mantén pulsado para hablar";
+      els.mic.setAttribute("aria-label", label);
+      els.mic.title = label;
+      els.keys.innerHTML = hf
+        ? (this.open ? "Habla cuando quieras; responde cuando haces una pausa" : "Pulsa el micro para abrirlo")
+          + " · <kbd>Intro</kbd> envía"
+        : "Mantén el micro (o <kbd>Espacio</kbd> sobre él) para hablar · <kbd>Intro</kbd> envía";
+      syncControls();
+    },
     async start() {
-      if (this.recording || !state.connected || busy()) return;
+      if (this.handsFree() || this.recording || !state.connected || busy()) return;
       this.recording = true; // set first so a quick release still sends "stop"
       els.mic.setAttribute("aria-pressed", "true");
       syncControls();
@@ -937,9 +1003,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
         this.recording = false;
         els.mic.setAttribute("aria-pressed", "false");
         syncControls();
-        alertLine(err && err.name === "NotAllowedError"
-          ? "No tengo permiso para usar el micrófono. Actívalo en el navegador y vuelve a intentarlo."
-          : "No puedo abrir el micrófono en este navegador.");
+        this.denied(err);
         return;
       }
       if (!this.recording) return; // released while the permission prompt was open
@@ -949,7 +1013,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
       this.sentStart = true;
     },
     stop() {
-      if (!this.recording) return;
+      if (this.handsFree() || !this.recording) return;
       this.recording = false;
       els.mic.setAttribute("aria-pressed", "false");
       if (this.sentStart && state.ws && state.ws.readyState === WebSocket.OPEN) {
@@ -960,21 +1024,25 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
     },
   };
 
+  els.mic.addEventListener("click", () => { if (mic.handsFree()) { audio(); mic.toggleOpen(); } });
   els.mic.addEventListener("pointerdown", (e) => {
-    if (e.button !== 0) return;
+    if (e.button !== 0 || mic.handsFree()) return;
     e.preventDefault();
     els.mic.setPointerCapture(e.pointerId);
     mic.start();
   });
   for (const ev of ["pointerup", "pointercancel", "lostpointercapture"]) els.mic.addEventListener(ev, () => mic.stop());
   els.mic.addEventListener("keydown", (e) => {
+    if (mic.handsFree()) return; // the native click toggles the microphone
     if ((e.key === " " || e.key === "Enter") && !e.repeat) { e.preventDefault(); mic.start(); }
   });
   els.mic.addEventListener("keyup", (e) => {
+    if (mic.handsFree()) return;
     if (e.key === " " || e.key === "Enter") { e.preventDefault(); mic.stop(); }
   });
   els.mic.addEventListener("blur", () => mic.stop());
   els.mic.addEventListener("contextmenu", (e) => e.preventDefault());
+  els.micMode.addEventListener("click", () => mic.setMode(mic.handsFree() ? "ptt" : "handsfree"));
 
   // ---------- Socket ----------
   function connect() {
@@ -997,6 +1065,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
       state.connected = false;
       state.server = "idle";
       mic.stop();
+      mic.close();
       player.stop();
       abandonReply();
       if (state.hearing) hear("", true);
@@ -1058,7 +1127,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
   // ---------- Sending text ----------
   function send(text) {
     text = text.trim();
-    if (!text || !state.connected || busy() || mic.recording) return;
+    if (!text || !state.connected || busy() || (mic.recording && !mic.handsFree())) return;
     audio(); // this click is the gesture that lets the voice play
     player.stop();
     addLine("owner", "Tú", text, clock());
@@ -1100,7 +1169,7 @@ svg.icon { width: 18px; height: 18px; flex: none; stroke: currentColor; fill: no
   });
 
   renderRail();
-  syncControls();
+  mic.render();
   connect();
 })();
 </script>

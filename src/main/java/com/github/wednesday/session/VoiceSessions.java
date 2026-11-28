@@ -38,6 +38,7 @@ public class VoiceSessions {
     private final String ttsProvider;
     private final int contextTurns;
     private final String systemPrompt;
+    private final VoiceActivityDetector.Settings vadSettings;
     private Providers providers;
 
     private record Providers(SpeechToText stt, LanguageModel llm, TextToSpeech tts) {
@@ -46,12 +47,18 @@ public class VoiceSessions {
     public VoiceSessions(@ConfigProperty(name = "wednesday.llm.provider", defaultValue = "gemini") String llmProvider,
                          @ConfigProperty(name = "wednesday.stt.provider", defaultValue = "gemini") String sttProvider,
                          @ConfigProperty(name = "wednesday.tts.provider", defaultValue = "gemini") String ttsProvider,
-                         @ConfigProperty(name = "wednesday.context.turns", defaultValue = "20") int contextTurns) {
+                         @ConfigProperty(name = "wednesday.context.turns", defaultValue = "20") int contextTurns,
+                         @ConfigProperty(name = "wednesday.vad.threshold-dbfs", defaultValue = "-45") double vadThreshold,
+                         @ConfigProperty(name = "wednesday.vad.onset-ms", defaultValue = "60") int vadOnset,
+                         @ConfigProperty(name = "wednesday.vad.silence-ms", defaultValue = "600") int vadSilence,
+                         @ConfigProperty(name = "wednesday.vad.pre-roll-ms", defaultValue = "300") int vadPreRoll,
+                         @ConfigProperty(name = "wednesday.vad.hysteresis-db", defaultValue = "6") double vadHysteresis) {
         this.llmProvider = llmProvider;
         this.sttProvider = sttProvider;
         this.ttsProvider = ttsProvider;
         this.contextTurns = contextTurns;
         this.systemPrompt = SystemPrompt.defaultPrompt();
+        this.vadSettings = new VoiceActivityDetector.Settings(vadThreshold, vadOnset, vadSilence, vadPreRoll, vadHysteresis);
     }
 
     /**
@@ -73,7 +80,7 @@ public class VoiceSessions {
             }
             var context = new ConversationContext(systemPrompt, contextTurns);
             var session = new VoiceSession(id, p.stt(), new AiEngine(p.llm(), context), p.tts(), context,
-                    Timeline.system(), SpokenReply.Settings.DEFAULT, out);
+                    Timeline.system(), SpokenReply.Settings.DEFAULT, vadSettings, out);
             register.accept(session);
             out.accept(new SessionEvent.Ready(id.value(), llmProvider, contextTurns, VoiceSession.TARGET_MILLIS,
                     p.tts().format().sampleRate()));

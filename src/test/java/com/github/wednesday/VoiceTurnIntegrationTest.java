@@ -50,4 +50,35 @@ class VoiceTurnIntegrationTest {
         assertTrue(done.path("firstAudioMs").asLong() >= 0, "first audio measured from end of speech");
         client.close();
     }
+
+    /** P4-R1: no start/stop; the server hears the speech begin and end on its own. */
+    @ParameterizedTest
+    @ValueSource(strings = {MicrophoneSimulator.SPANISH, MicrophoneSimulator.ENGLISH})
+    void handsFreeUtteranceEndsOnSilenceAndGetsASpokenReply(String fixture) throws Exception {
+        var client = VoiceClient.connect(uri);
+        client.next("ready");
+        client.nextState("idle");
+
+        byte[] silence = new byte[640];
+        for (int i = 0; i < 10; i++) {
+            client.sendAudio(silence);
+        }
+        MicrophoneSimulator.stream(fixture, chunk -> client.sendAudio(chunk.bytes()), 4.0);
+        for (int i = 0; i < 50; i++) { // one second of room silence after the phrase
+            client.sendAudio(silence);
+        }
+
+        client.nextState("listening");
+        client.nextState("thinking");
+        client.nextState("speaking");
+        JsonNode done = client.next("turn_done");
+        client.nextState("idle");
+
+        List<String> types = client.seen().stream().map(n -> n.path("type").asText()).toList();
+        assertFalse(types.contains("error"), client.seen().toString());
+        assertEquals(1, types.stream().filter("turn_done"::equals).count(), "one utterance, one turn");
+        assertTrue(client.audioBytes() > 0, "a response audio stream arrived");
+        assertTrue(done.path("voice").asBoolean());
+        client.close();
+    }
 }

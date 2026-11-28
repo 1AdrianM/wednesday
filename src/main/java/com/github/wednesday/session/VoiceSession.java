@@ -2,6 +2,7 @@ package com.github.wednesday.session;
 
 import com.github.wednesday.ai.AiEngine;
 import com.github.wednesday.common.AudioChunk;
+import com.github.wednesday.common.AudioFormats;
 import com.github.wednesday.common.LatencyReport;
 import com.github.wednesday.common.SessionId;
 import com.github.wednesday.common.SessionLogContext;
@@ -16,6 +17,7 @@ import com.github.wednesday.stt.TranscriptEvent;
 import com.github.wednesday.tts.TextToSpeech;
 import org.jboss.logging.Logger;
 
+import java.util.ArrayDeque;
 import java.util.ArrayList;
 import java.util.List;
 import java.util.Objects;
@@ -26,9 +28,15 @@ import java.util.concurrent.LinkedBlockingQueue;
 import java.util.function.Consumer;
 
 /**
- * One client's voice conversation, push-to-talk: {@link #startTalking()}, audio frames,
- * {@link #stopTalking()}; the final transcript goes to the model and the reply is spoken.
- * Typed text is answered the same way, skipping the listening part.
+ * One client's voice conversation. A voice turn starts in one of two ways:
+ * <ul>
+ *   <li><b>hands-free</b> (default client mode): the client streams audio all the time and a
+ *       {@link VoiceActivityDetector} starts the turn when speech begins (sending a short pre-roll
+ *       first) and ends it after the silence window (ADR 0005);</li>
+ *   <li><b>push-to-talk</b>: {@link #startTalking()}, audio frames, {@link #stopTalking()}.</li>
+ * </ul>
+ * The final transcript goes to the model and the reply is spoken. Typed text is answered the same
+ * way, skipping the listening part.
  *
  * <p>Built as an actor: every input, from the client or from a running stream, becomes a message
  * in one queue, and a single session thread handles them in order. Nothing else touches session
@@ -54,6 +62,9 @@ public final class VoiceSession implements AutoCloseable {
     private final Consumer<SessionEvent> out;
     private final BlockingQueue<Object> inbox = new LinkedBlockingQueue<>();
     private final CompletableFuture<Void> closed = new CompletableFuture<>();
+    private final VoiceActivityDetector vad;
+    private final ArrayDeque<AudioChunk> preRoll = new ArrayDeque<>();
+    private final int preRollLimitBytes;
 
     // Session-thread state.
     private final SessionStateMachine state;
@@ -61,6 +72,10 @@ public final class VoiceSession implements AutoCloseable {
     private int turn;
     private boolean voiceTurn;
     private boolean heardFinal;
+    private boolean handsFree;
+    private boolean audioEnded;
+    private int preRollBytes;
+    private long lastVoiceNanos;
     private SttStream listening;
     private Object listeningTag;
     private StreamHandle reply;
@@ -69,6 +84,14 @@ public final class VoiceSession implements AutoCloseable {
     public VoiceSession(SessionId id, SpeechToText stt, AiEngine engine, TextToSpeech tts,
                         ConversationContext context, Timeline timeline, SpokenReply.Settings replySettings,
                         Consumer<SessionEvent> out) {
+        this(id, stt, engine, tts, context, timeline, replySettings, VoiceActivityDetector.Settings.DEFAULT, out);
+    }
+
+    public VoiceSession(SessionId id, SpeechToText stt, AiEngine engine, TextToSpeech tts,
+                        ConversationContext context, Timeline timeline, SpokenReply.Settings replySettings,
+                        VoiceActivityDetector.Settings vadSettings, Consumer<SessionEvent> out) {
+        this.vad = new VoiceActivityDetector(vadSettings);
+        this.preRollLimitBytes = vadSettings.preRollMillis() * AudioFormats.INPUT.bytesPerSecond() / 1000;
         this.id = Objects.requireNonNull(id);
         this.stt = Objects.requireNonNull(stt);
         this.engine = Objects.requireNonNull(engine);
@@ -167,11 +190,7 @@ public final class VoiceSession implements AutoCloseable {
             case Command.STOP -> stop();
             case Command.RESET -> resetConversation();
             case Command.REPORT -> sendReport();
-            case AudioChunk frame -> {
-                if (state.current() == SessionState.LISTENING && listening != null) {
-                    listening.send(frame);
-                }
-            }
+            case AudioChunk frame -> heard(frame);
             case Typed(String text) -> typed(text);
             case FromStream(Object tag, Object event) -> {
                 if (tag == listeningTag) {
@@ -189,20 +208,91 @@ public final class VoiceSession implements AutoCloseable {
             out.accept(new SessionEvent.Error("Ahora no puedo escucharte; espera a que termine."));
             return;
         }
+        forgetIdleAudio();
+        beginListening(false);
+    }
+
+    private void beginListening(boolean byVoice) {
         turn = timeline.beginTurn();
         voiceTurn = true;
         heardFinal = false;
+        handsFree = byVoice;
+        audioEnded = false;
         state.moveTo(SessionState.LISTENING);
         listeningTag = new Object();
         listening = stt.open(forward(listeningTag));
     }
 
     private void stop() {
-        if (state.current() != SessionState.LISTENING || listening == null) {
+        if (state.current() != SessionState.LISTENING || listening == null || handsFree || audioEnded) {
             return;
         }
         timeline.mark(Stage.SPEECH_END);
+        endAudio();
+    }
+
+    private void endAudio() {
+        audioEnded = true;
         listening.endOfAudio();
+    }
+
+    private void heard(AudioChunk frame) {
+        switch (state.current()) {
+            case IDLE -> idleAudio(frame);
+            case LISTENING -> {
+                if (listening != null && !audioEnded) {
+                    listening.send(frame);
+                    if (handsFree) {
+                        handsFreeAudio(frame);
+                    }
+                }
+            }
+            default -> {
+                // Audio while thinking or speaking is not used yet (barge-in is P4-R2).
+            }
+        }
+    }
+
+    /** Waits for speech; keeps the last moments of audio so the turn can start with them. */
+    private void idleAudio(AudioChunk frame) {
+        preRoll.addLast(frame);
+        preRollBytes += frame.size();
+        while (preRollBytes > preRollLimitBytes) {
+            preRollBytes -= preRoll.removeFirst().size();
+        }
+        if (vad.accept(frame) == VoiceActivityDetector.Activity.SPEECH_STARTED) {
+            lastVoiceNanos = timeline.now();
+            beginListening(true);
+            preRoll.forEach(listening::send);
+            forgetPreRoll();
+        }
+    }
+
+    private void handsFreeAudio(AudioChunk frame) {
+        switch (vad.accept(frame)) {
+            case SPEECH, SPEECH_STARTED -> {
+                if (!vad.pausing()) {
+                    lastVoiceNanos = timeline.now();
+                }
+            }
+            case SPEECH_ENDED -> {
+                // The end is only known after the silence window; stamp it where speech really stopped.
+                timeline.markAt(Stage.SPEECH_END, lastVoiceNanos);
+                endAudio();
+            }
+            case SILENCE -> {
+            }
+        }
+    }
+
+    private void forgetIdleAudio() {
+        vad.reset();
+        forgetPreRoll();
+    }
+
+    private void forgetPreRoll() {
+        preRoll.clear();
+        preRollBytes = 0;
     }
 
     private void typed(String text) {
@@ -256,7 +346,10 @@ public final class VoiceSession implements AutoCloseable {
         LOG.debugf("final transcript: %s", text);
         stopListening();
         if (text.isBlank()) {
-            out.accept(new SessionEvent.Error("No te he oído. Mantén pulsado mientras hablas."));
+            // In hands-free mode a blank result was a noise, not the user's mistake.
+            if (!handsFree) {
+                out.accept(new SessionEvent.Error("No te he oído. Mantén pulsado mientras hablas."));
+            }
             state.moveTo(SessionState.IDLE);
             return;
         }
@@ -269,7 +362,7 @@ public final class VoiceSession implements AutoCloseable {
         if (error != null) {
             LOG.errorf("speech recognition failed: %s", error.getMessage());
             out.accept(new SessionEvent.Error("No he podido entenderte; inténtalo otra vez."));
-        } else if (!heardFinal) {
+        } else if (!heardFinal && !handsFree) {
             out.accept(new SessionEvent.Error("No te he oído. Mantén pulsado mientras hablas."));
         }
         state.moveTo(SessionState.IDLE);
@@ -302,6 +395,7 @@ public final class VoiceSession implements AutoCloseable {
 
     private void resetConversation() {
         stopStreams();
+        forgetIdleAudio();
         context.clear();
         out.accept(new SessionEvent.Reset());
         if (state.current() == SessionState.IDLE) {

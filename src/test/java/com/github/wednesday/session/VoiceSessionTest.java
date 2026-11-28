@@ -240,6 +240,106 @@ class VoiceSessionTest {
         assertFalse(lastRequest.contains("me llamo Ana"), "context was cleared: " + lastRequest);
     }
 
+    // ---- hands-free (P4-R1): the voice activity detector starts and ends turns ----
+
+    private VoiceSession openHandsFree(FakeSpeechToText stt, Timeline timeline) {
+        var context = new ConversationContext("p", 5);
+        session = new VoiceSession(SessionId.random(), stt,
+                new AiEngine(FakeLanguageModel.builder().reply(REPLY).build(), context),
+                FakeTextToSpeech.builder().chunksPerText(2).build(), context, timeline,
+                SpokenReply.Settings.DEFAULT, VoiceActivityDetector.Settings.DEFAULT, events::add);
+        return session;
+    }
+
+    private static void frames(VoiceSession s, AudioChunk frame, int count) {
+        for (int i = 0; i < count; i++) {
+            s.audio(frame);
+        }
+    }
+
+    private static final AudioChunk LOUD = VoiceActivityDetectorTest.loud();
+    private static final AudioChunk QUIET = VoiceActivityDetectorTest.quiet();
+
+    @Test
+    void handsFreeTurnStartsOnSpeechAndEndsAfterSilence() throws Exception {
+        VoiceSession s = openHandsFree(FakeSpeechToText.builder().transcript("¿Qué hora es?").build(), Timeline.system());
+        frames(s, QUIET, 10);
+        frames(s, LOUD, 20);
+        frames(s, QUIET, 30);
+        await(e -> e instanceof SessionEvent.TurnDone, "turn done without start/stop");
+        await(state(IDLE), "idle");
+        assertEquals(List.of(LISTENING, THINKING, SPEAKING, IDLE), states());
+        assertTrue(events.contains(new SessionEvent.Transcript("¿Qué hora es?", true)));
+        assertTrue(((SessionEvent.TurnDone) events.stream().filter(e -> e instanceof SessionEvent.TurnDone)
+                .findFirst().orElseThrow()).voice());
+    }
+
+    @Test
+    void preRollAndTheWholeUtteranceReachTheStt() throws Exception {
+        var stt = FakeSpeechToText.builder().transcript("hola").build();
+        VoiceSession s = openHandsFree(stt, Timeline.system());
+        frames(s, QUIET, 20);
+        frames(s, LOUD, 10);
+        frames(s, QUIET, 30);
+        await(e -> e instanceof SessionEvent.TurnDone, "turn done");
+        // 300 ms pre-roll (12 quiet + the 3 onset frames), the 7 later loud frames, the 30 silent ones.
+        assertEquals((15 + 7 + 30) * 640L, stt.audioBytesReceived());
+    }
+
+    @Test
+    void silenceBeforeAnySpeechStartsNothing() throws Exception {
+        var stt = FakeSpeechToText.builder().build();
+        VoiceSession s = openHandsFree(stt, Timeline.system());
+        frames(s, QUIET, 100);
+        s.report();
+        await(e -> e instanceof SessionEvent.Report, "report");
+        assertEquals(List.of(), states());
+        assertEquals(0, stt.audioBytesReceived());
+    }
+
+    @Test
+    void pushToTalkIgnoresTheSilenceWindow() throws Exception {
+        var stt = FakeSpeechToText.builder().transcript("hola").build();
+        VoiceSession s = openHandsFree(stt, Timeline.system());
+        s.startTalking();
+        frames(s, LOUD, 5);
+        frames(s, QUIET, 40); // longer than the 600 ms window: the button still decides
+        frames(s, LOUD, 2);
+        s.stopTalking();
+        await(e -> e instanceof SessionEvent.TurnDone, "turn done");
+        assertEquals((5 + 40 + 2) * 640L, stt.audioBytesReceived());
+        assertEquals(1, events.stream().filter(e -> e instanceof SessionEvent.TurnDone).count());
+    }
+
+    @Test
+    void aFalseStartWithNothingHeardIsSilent() throws Exception {
+        VoiceSession s = openHandsFree(FakeSpeechToText.builder().transcript("").build(), Timeline.system());
+        frames(s, LOUD, 5);
+        frames(s, QUIET, 30);
+        await(state(IDLE), "idle");
+        assertEquals(List.of(LISTENING, IDLE), states());
+        assertTrue(events.stream().noneMatch(e -> e instanceof SessionEvent.Error),
+                "a noise in hands-free mode is not the user's mistake: " + events);
+    }
+
+    @Test
+    void endOfSpeechIsStampedAtTheLastVoicedFrame() throws Exception {
+        var clock = new java.util.concurrent.atomic.AtomicLong();
+        var stt = FakeSpeechToText.builder().transcript("hola").build();
+        VoiceSession s = openHandsFree(stt, new Timeline(clock::get));
+        frames(s, LOUD, 10);
+        long deadline = System.nanoTime() + WAIT.toNanos();
+        while (stt.audioBytesReceived() < 10 * 640L && System.nanoTime() < deadline) {
+            Thread.sleep(5);
+        }
+        clock.addAndGet(600_000_000L); // the silence window passes in real time
+        frames(s, QUIET, 30);
+        await(e -> e instanceof SessionEvent.TurnDone, "turn done");
+        var done = (SessionEvent.TurnDone) events.stream().filter(e -> e instanceof SessionEvent.TurnDone)
+                .findFirst().orElseThrow();
+        assertTrue(done.firstAudioMillis() >= 600, "latency includes the silence wait: " + done);
+    }
+
     private static SttStream failingStream(StreamListener<TranscriptEvent> listener) {
         var stream = VirtualThreadStream.<TranscriptEvent>start("broken-stt", listener, emit -> {
             throw new IllegalStateException("stt down");

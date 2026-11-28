@@ -34,6 +34,17 @@ class TimelineTest {
     }
 
     @Test
+    void aStageCanBeMarkedAtAnEarlierReading() {
+        timeline.beginTurn();
+        long lastVoice = timeline.now();
+        advanceMillis(600);
+        timeline.markAt(Stage.SPEECH_END, lastVoice);
+        advanceMillis(100);
+        timeline.mark(Stage.FIRST_AUDIO);
+        assertEquals(Optional.of(700L), timeline.between(1, Stage.SPEECH_END, Stage.FIRST_AUDIO));
+    }
+
+    @Test
     void onlyFirstMarkOfAStageCounts() {
         timeline.beginTurn();
         timeline.mark(Stage.REQUEST_SENT);

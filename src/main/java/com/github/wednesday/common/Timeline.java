@@ -41,6 +41,22 @@ public final class Timeline {
         }
     }
 
+    /** The current reading of this timeline's clock, for a later {@link #markAt}. */
+    public long now() {
+        return nanoClock.getAsLong();
+    }
+
+    /**
+     * Marks a stage on the current turn at an earlier clock reading from {@link #now()}, for
+     * stages that are only recognised after the fact (the end of speech, after a silence window).
+     */
+    public synchronized void markAt(Stage stage, long nanos) {
+        Objects.requireNonNull(stage, "stage");
+        if (!turns.isEmpty()) {
+            turns.getLast().putIfAbsent(stage, nanos);
+        }
+    }
+
     /** Per-turn stage offsets in milliseconds from the earliest mark of that turn. */
     public synchronized LatencyReport report() {
         List<LatencyReport.Turn> result = new ArrayList<>();

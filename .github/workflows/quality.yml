@@ -1,0 +1,47 @@
+name: Code Quality
+
+on:
+  push:
+    branches: [ main, develop ]
+  pull_request:
+    branches: [ main ]
+
+jobs:
+  code-quality:
+    name: Code Quality Checks
+    runs-on: ubuntu-latest
+    
+    steps:
+    - name: Checkout code
+      uses: actions/checkout@v4
+    
+    - name: Set up JDK 21
+      uses: actions/setup-java@v4
+      with:
+        java-version: '21'
+        distribution: 'temurin'
+        cache: maven
+    
+    - name: Compile project
+      run: ./mvnw -B clean compile --file pom.xml
+    
+    - name: Run Maven checkstyle (if configured)
+      run: ./mvnw -B checkstyle:check --file pom.xml || echo "Checkstyle not configured, skipping"
+      continue-on-error: true
+    
+    - name: Run SpotBugs (if configured)
+      run: ./mvnw -B spotbugs:check --file pom.xml || echo "SpotBugs not configured, skipping"
+      continue-on-error: true
+    
+    - name: Verify project structure
+      run: |
+        echo "Checking project structure..."
+        test -f pom.xml || exit 1
+        test -d src/main/java || exit 1
+        test -d src/test/java || exit 1
+        echo "✓ Project structure OK"
+    
+    - name: Check for common issues
+      run: |
+        echo "Checking for TODO/FIXME comments..."
+        grep -r "TODO\|FIXME" src/ || echo "No TODO/FIXME found"

@@ -1,5 +1,8 @@
 # Wednesday
 
+[![CI](https://github.com/1AdrianM/wednesday/actions/workflows/ci.yml/badge.svg)](https://github.com/1AdrianM/wednesday/actions/workflows/ci.yml)
+[![Code Quality](https://github.com/1AdrianM/wednesday/actions/workflows/quality.yml/badge.svg)](https://github.com/1AdrianM/wednesday/actions/workflows/quality.yml)
+
 **Realtime voice assistant with AI-powered conversation**
 
 A personal voice assistant built as a cascaded pipeline (Speech-to-Text → Language Model → Text-to-Speech) with **latency-first design**. Every stage is measured, visible, and optimized for fast conversational interaction.

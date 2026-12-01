@@ -6,6 +6,7 @@ import org.junit.jupiter.api.Test;
 import java.time.Duration;
 import java.util.List;
 import java.util.concurrent.CountDownLatch;
+import java.util.concurrent.ExecutionException;
 import java.util.concurrent.TimeUnit;
 
 import static org.junit.jupiter.api.Assertions.*;
@@ -43,7 +44,10 @@ class VirtualThreadStreamTest {
         assertTrue(listener.awaitTermination(WAIT));
         assertSame(boom, listener.error());
         assertEquals(0, listener.completions());
-        assertTrue(stream.completion().toCompletableFuture().isCompletedExceptionally());
+        // completion() is completed after the terminal callback returns, so wait for it.
+        var failed = assertThrows(ExecutionException.class,
+                () -> stream.completion().toCompletableFuture().get(WAIT.toMillis(), TimeUnit.MILLISECONDS));
+        assertSame(boom, failed.getCause());
     }
 
     @Test
